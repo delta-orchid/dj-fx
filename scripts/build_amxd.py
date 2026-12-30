@@ -481,37 +481,103 @@ def build_beat_repeat_subpatch() -> PatchBuilder:
 
 
 def build_stutter_scratch_subpatch() -> PatchBuilder:
-    """Stutter Scratch Engine: live capture buffer + bipolar jog scrub + beat-synced stutter gate."""
-    p = PatchBuilder("stutter_scratch", 760.0, 540.0)
-    in_l, in_r, in_mix, in_jog, in_rate, in_bpm = add_inlets(p, 6)
-    out_l, out_r = add_outlets(p, 2, y=480.0)
+    """Sample-driven Stutter Scratch: 4-slice scratch_tools.wav + delta jog + 80ms auto-mute + stutter cross-gate."""
+    p = PatchBuilder("stutter_scratch", 860.0, 620.0)
+    in_l, in_r, in_sample, in_jog, in_rate, in_bpm = add_inlets(p, 6)
+    out_l, out_r = add_outlets(p, 2, y=560.0)
 
-    p.newobj("buffer~ #0_scratch 2000 2", 520.0, 20.0, w=155.0, numinlets=1, numoutlets=2, outlettype=["float", "bang"])
+    # Sample buffer + reliable host loading
+    buf = p.newobj("buffer~ #0_scratch scratch_tools.wav", 520.0, 20.0, w=210.0, numinlets=1, numoutlets=2, outlettype=["float", "bang"])
+    thisdev = p.newobj("live.thisdevice", 520.0, 55.0, w=90.0, numinlets=1, numoutlets=3, outlettype=["bang", "int", "int"])
+    dfl = p.newobj("deferlow", 520.0, 85.0, w=55.0, numinlets=1, numoutlets=1, outlettype=[""])
+    read_msg = p.message("read scratch_tools.wav", 520.0, 115.0, w=130.0)
+    p.connect(thisdev, 0, dfl, 0)
+    p.connect(dfl, 0, read_msg, 0)
+    p.connect(read_msg, 0, buf, 0)
 
-    # Freeze live buffer recording when Scratch Mix > 1%
-    rec_en = p.newobj("expr $f1 <= 1.", 240.0, 70.0, w=90.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_mix, 0, rec_en, 0)
+    # 4-slice coll from delta-orchid/scratch-tools
+    lb_slice = p.newobj("loadbang", 220.0, 55.0, w=60.0, numinlets=1, numoutlets=1, outlettype=["bang"])
+    def_slice = p.message("0", 220.0, 85.0, w=30.0)
+    add_one = p.newobj("+ 1", 160.0, 115.0, w=35.0, numinlets=2, numoutlets=1, outlettype=["int"])
+    p.connect(lb_slice, 0, def_slice, 0)
+    p.connect(def_slice, 0, add_one, 0)
+    p.connect(in_sample, 0, add_one, 0)
 
-    rec = p.newobj("record~ #0_scratch 2 @loop 1", 40.0, 120.0, w=165.0, numinlets=4, numoutlets=1, outlettype=["signal"])
-    p.connect(in_l, 0, rec, 0)
-    p.connect(in_r, 0, rec, 1)
-    p.connect(rec_en, 0, rec, 0)
+    coll = p.add_box(
+        {
+            "maxclass": "newobj",
+            "text": "coll #0_slice_points @embed 1",
+            "patching_rect": [160.0, 150.0, 175.0, 22.0],
+            "numinlets": 1,
+            "numoutlets": 4,
+            "outlettype": ["", "", "", ""],
+            "saved_object_attributes": {"embed": 1, "precision": 6},
+            "coll_data": {
+                "count": 4,
+                "data": [
+                    {"key": 1, "value": [0.0, 250.0]},
+                    {"key": 2, "value": [250.0, 540.0]},
+                    {"key": 3, "value": [540.0, 850.0]},
+                    {"key": 4, "value": [850.0, 1200.0]},
+                ],
+            },
+        }
+    )
+    unpk = p.newobj("unpack 0. 0.", 160.0, 185.0, w=85.0, numinlets=1, numoutlets=2, outlettype=["float", "float"])
+    t_start = p.newobj("t f f", 160.0, 220.0, w=40.0, numinlets=1, numoutlets=2, outlettype=["float", "float"])
+    p.connect(add_one, 0, coll, 0)
+    p.connect(coll, 0, unpk, 0)
+    p.connect(unpk, 0, t_start, 0)
 
-    # Scratch Jog (-100..+100) -> playback speed (-4.0x..+4.0x), 0% = 0.0 (platter rest)
-    spd_ex = p.newobj("expr ($f1 / 100.) * 4.0", 240.0, 120.0, w=135.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_jog, 0, spd_ex, 0)
-    spd_pk, spd_ln = smooth_sig(p, 240.0, 155.0, 10.0)
+    # Jog velocity/delta detector (bucket 2 -> '-' -> speed + 80ms auto-mute VCA)
+    bkt = p.newobj("bucket 2", 360.0, 75.0, w=60.0, numinlets=1, numoutlets=2, outlettype=["", ""])
+    diff = p.newobj("- 0.", 360.0, 110.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["float"])
+    p.connect(in_jog, 0, bkt, 0)
+    p.connect(bkt, 1, diff, 1)
+    p.connect(bkt, 0, diff, 0)
+
+    spd_ex = p.newobj("expr max(-4.0\\, min(4.0\\, $f1 * 0.6))", 360.0, 145.0, w=185.0, numinlets=1, numoutlets=1, outlettype=[""])
+    spd_pk = p.newobj("pack 0. 10.", 360.0, 180.0, w=70.0, numinlets=2, numoutlets=1, outlettype=[""])
+    spd_ln = p.newobj("line~ 0.", 360.0, 215.0, w=55.0, numinlets=2, numoutlets=2, outlettype=["signal", "bang"])
+    p.connect(diff, 0, spd_ex, 0)
     p.connect(spd_ex, 0, spd_pk, 0)
+    p.connect(spd_pk, 0, spd_ln, 0)
 
-    grv = p.newobj("groove~ #0_scratch 2 @loop 1 @loopinterp 1", 160.0, 225.0, w=230.0, numinlets=3, numoutlets=3, outlettype=["signal", "signal", "signal"])
+    # Auto-mute VCA: opens in 8ms on movement, closes in 80ms after 80ms idle
+    t_act = p.newobj("t b f", 560.0, 145.0, w=40.0, numinlets=1, numoutlets=2, outlettype=["bang", "float"])
+    mv_ex = p.newobj("expr abs($f1) > 0.01", 610.0, 180.0, w=120.0, numinlets=1, numoutlets=1, outlettype=[""])
+    mv_sel = p.newobj("sel 1", 610.0, 210.0, w=45.0, numinlets=1, numoutlets=2, outlettype=["bang", ""])
+    vca_on = p.message("1. 8", 610.0, 240.0, w=45.0)
+    idle_del = p.newobj("delay 80", 520.0, 180.0, w=65.0, numinlets=2, numoutlets=1, outlettype=["bang"])
+    t_idle = p.newobj("t b b", 520.0, 210.0, w=45.0, numinlets=1, numoutlets=2, outlettype=["bang", "bang"])
+    vca_off = p.message("0. 80", 520.0, 240.0, w=50.0)
+    spd_zero = p.message("0. 20", 450.0, 215.0, w=50.0)
+    vca_ln = p.newobj("line~ 0.", 560.0, 280.0, w=55.0, numinlets=2, numoutlets=2, outlettype=["signal", "bang"])
+
+    p.connect(diff, 0, t_act, 0)
+    p.connect(t_act, 1, mv_ex, 0)
+    p.connect(mv_ex, 0, mv_sel, 0)
+    p.connect(mv_sel, 0, vca_on, 0)
+    p.connect(vca_on, 0, vca_ln, 0)
+    p.connect(t_act, 0, idle_del, 0)
+    p.connect(idle_del, 0, t_idle, 0)
+    p.connect(t_idle, 1, vca_off, 0)
+    p.connect(vca_off, 0, vca_ln, 0)
+    p.connect(t_idle, 0, spd_zero, 0)
+    p.connect(spd_zero, 0, spd_ln, 0)
+
+    grv = p.newobj("groove~ #0_scratch 2 @loop 1 @loopinterp 1", 160.0, 265.0, w=230.0, numinlets=3, numoutlets=3, outlettype=["signal", "signal", "signal"])
     p.connect(spd_ln, 0, grv, 0)
+    p.connect(t_start, 0, grv, 0)
+    p.connect(t_start, 1, grv, 1)
+    p.connect(unpk, 1, grv, 2)
 
-    # Stutter Rate menu (0=Off, 1=1/4, 2=1/8, 3=1/16, 4=1/32, 5=1/64)
+    # Stutter Gate (0=Off, 1=1/4 .. 5=1/64)
     rate_hz_ex = p.newobj(
         "expr ($i1 > 0) * (max(40.\\, $f2) / 60.) * pow(2.\\, max(0\\, $i1 - 1))",
-        430.0,
-        120.0,
-        w=300.0,
+        680.0,
+        255.0,
+        w=175.0,
         numinlets=2,
         numoutlets=1,
         outlettype=[""],
@@ -519,50 +585,53 @@ def build_stutter_scratch_subpatch() -> PatchBuilder:
     p.connect(in_rate, 0, rate_hz_ex, 0)
     p.connect(in_bpm, 0, rate_hz_ex, 1)
 
-    ph = p.newobj("phasor~ 4.", 430.0, 165.0, w=70.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    ph = p.newobj("phasor~ 4.", 680.0, 290.0, w=70.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    cmp_gate = p.newobj("<~ 0.5", 680.0, 325.0, w=50.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    stut_pulse = p.newobj("slide~ 40 40", 680.0, 360.0, w=75.0, numinlets=3, numoutlets=1, outlettype=["signal"])
     p.connect(rate_hz_ex, 0, ph, 0)
-
-    # Gate: 50% duty cycle when Stutter Rate > 0, else 1.0 (always open)
-    cmp_gate = p.newobj("<~ 0.5", 430.0, 205.0, w=50.0, numinlets=2, numoutlets=1, outlettype=["signal"])
     p.connect(ph, 0, cmp_gate, 0)
+    p.connect(cmp_gate, 0, stut_pulse, 0)
 
-    is_stutter = p.newobj("expr $i1 > 0", 530.0, 165.0, w=85.0, numinlets=1, numoutlets=1, outlettype=[""])
-    is_bypass = p.newobj("expr $i1 == 0", 625.0, 165.0, w=90.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_rate, 0, is_stutter, 0)
-    p.connect(in_rate, 0, is_bypass, 0)
+    is_stut = p.newobj("expr $i1 > 0", 520.0, 325.0, w=85.0, numinlets=1, numoutlets=1, outlettype=[""])
+    stut_pk, stut_on = smooth_sig(p, 520.0, 355.0, 8.0)
+    p.connect(in_rate, 0, is_stut, 0)
+    p.connect(is_stut, 0, stut_pk, 0)
 
-    gate_mul = p.newobj("*~ 0.", 430.0, 240.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    gate_or = p.newobj("+~ 1.", 430.0, 275.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    gate_env = p.newobj("slide~ 40 40", 430.0, 310.0, w=75.0, numinlets=3, numoutlets=1, outlettype=["signal"])
-    p.connect(cmp_gate, 0, gate_mul, 0)
-    p.connect(is_stutter, 0, gate_mul, 1)
-    p.connect(gate_mul, 0, gate_or, 0)
-    p.connect(is_bypass, 0, gate_or, 1)
-    p.connect(gate_or, 0, gate_env, 0)
+    # scratch_gate = (1 - stut_on) + (stut_on * stut_pulse)
+    inv_stut = p.newobj("!-~ 1.", 520.0, 415.0, w=55.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    stut_mod = p.newobj("*~ 0.", 620.0, 415.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    scr_gate = p.newobj("+~", 560.0, 450.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    p.connect(stut_on, 0, inv_stut, 0)
+    p.connect(stut_on, 0, stut_mod, 0)
+    p.connect(stut_pulse, 0, stut_mod, 1)
+    p.connect(inv_stut, 0, scr_gate, 0)
+    p.connect(stut_mod, 0, scr_gate, 1)
 
-    # Mix (0..100%)
-    wet_ex = p.newobj("expr $f1 / 100.", 560.0, 260.0, w=85.0, numinlets=1, numoutlets=1, outlettype=[""])
-    dry_ex = p.newobj("expr 1. - ($f1 / 100.)", 655.0, 260.0, w=100.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_mix, 0, wet_ex, 0)
-    p.connect(in_mix, 0, dry_ex, 0)
-    wet_pk, wet_ln = smooth_sig(p, 560.0, 295.0, 12.0)
-    dry_pk, dry_ln = smooth_sig(p, 655.0, 295.0, 12.0)
-    p.connect(wet_ex, 0, wet_pk, 0)
-    p.connect(dry_ex, 0, dry_pk, 0)
+    # master_gain = 1.0 - (vca_ln * stut_on * scr_gate)
+    duck_1 = p.newobj("*~ 0.", 430.0, 415.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    duck_2 = p.newobj("*~ 0.", 430.0, 450.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    mst_gain = p.newobj("!-~ 1.", 430.0, 485.0, w=55.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    p.connect(vca_ln, 0, duck_1, 0)
+    p.connect(stut_on, 0, duck_1, 1)
+    p.connect(duck_1, 0, duck_2, 0)
+    p.connect(scr_gate, 0, duck_2, 1)
+    p.connect(duck_2, 0, mst_gain, 0)
+
+    # scratch_amp = vca_ln * scr_gate
+    scr_amp = p.newobj("*~ 0.", 340.0, 450.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    p.connect(vca_ln, 0, scr_amp, 0)
+    p.connect(scr_gate, 0, scr_amp, 1)
 
     for idx, (ch_in, ch_out, cx) in enumerate([(in_l, out_l, 40.0), (in_r, out_r, 180.0)]):
-        gated = p.newobj("*~ 1.", cx, 350.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        m_wet = p.newobj("*~ 0.", cx, 390.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        m_dry = p.newobj("*~ 1.", cx + 55.0, 390.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        sum_out = p.newobj("+~", cx, 435.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        p.connect(grv, idx, gated, 0)
-        p.connect(gate_env, 0, gated, 1)
-        p.connect(gated, 0, m_wet, 0)
-        p.connect(wet_ln, 0, m_wet, 1)
-        p.connect(ch_in, 0, m_dry, 0)
-        p.connect(dry_ln, 0, m_dry, 1)
-        p.connect(m_wet, 0, sum_out, 0)
-        p.connect(m_dry, 0, sum_out, 1)
+        m_mst = p.newobj("*~ 1.", cx, 485.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+        m_scr = p.newobj("*~ 0.", cx + 55.0, 485.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+        sum_out = p.newobj("+~", cx, 525.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+        p.connect(ch_in, 0, m_mst, 0)
+        p.connect(mst_gain, 0, m_mst, 1)
+        p.connect(grv, idx, m_scr, 0)
+        p.connect(scr_amp, 0, m_scr, 1)
+        p.connect(m_mst, 0, sum_out, 0)
+        p.connect(m_scr, 0, sum_out, 1)
         p.connect(sum_out, 0, ch_out, 0)
 
     return p
@@ -800,7 +869,19 @@ def build_root_patch() -> PatchBuilder:
     k_low = root.live_dial("low_kill", "Low Kill", "Low", 3, -70.0, 6.0, 0.0, 4, 14.0 + 2 * col_w, b1_y, 150.0, 30.0)
     k_mid = root.live_dial("mid_kill", "Mid Kill", "Mid", 4, -70.0, 6.0, 0.0, 4, 14.0 + 3 * col_w, b1_y, 215.0, 30.0)
     k_high = root.live_dial("high_kill", "High Kill", "High", 5, -70.0, 6.0, 0.0, 4, 14.0 + 4 * col_w, b1_y, 280.0, 30.0)
-    k_scrmix = root.live_dial("scratch_mix", "Scratch Mix", "Scr Mix", 6, 0.0, 100.0, 0.0, 5, 14.0 + 5 * col_w, b1_y, 345.0, 30.0)
+    k_scrsample = root.live_menu(
+        "scratch_sample",
+        "Scratch Sample",
+        "Sample",
+        6,
+        ["Baby 1", "Baby 2", "Chirp", "Flare"],
+        0,
+        14.0 + 5 * col_w,
+        b1_y + 14.0,
+        345.0,
+        40.0,
+    )
+    root.comment("Sample", 14.0 + 5 * col_w, b1_y, 62.0, 14.0, presentation=True, presentation_rect=[14.0 + 5 * col_w, b1_y, 62.0, 14.0], fontsize=9.5, textjustification=1)
     k_scrjog = root.live_dial("scratch_jog", "Scratch Jog", "Jog", 7, -100.0, 100.0, 0.0, 5, 14.0 + 6 * col_w, b1_y, 410.0, 30.0, modmode=3)
     k_stutter = root.live_menu(
         "stutter_rate",
@@ -844,7 +925,7 @@ def build_root_patch() -> PatchBuilder:
                             "Low Kill",
                             "Mid Kill",
                             "High Kill",
-                            "Scratch Mix",
+                            "Scratch Sample",
                             "Scratch Jog",
                             "Stutter Rate",
                         ],
@@ -907,7 +988,7 @@ def build_root_patch() -> PatchBuilder:
     root.connect(k_roll, 0, p_roll, 2)
     root.connect(bpm_f, 0, p_roll, 3)
 
-    root.connect(k_scrmix, 0, p_scr, 2)
+    root.connect(k_scrsample, 0, p_scr, 2)
     root.connect(k_scrjog, 0, p_scr, 3)
     root.connect(k_stutter, 0, p_scr, 4)
     root.connect(bpm_f, 0, p_scr, 5)

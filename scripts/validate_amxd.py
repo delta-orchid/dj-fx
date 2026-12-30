@@ -96,8 +96,13 @@ def main() -> int:
         if box.get("text") == "live.banks":
             banks = box.get("saved_object_attributes", {}).get("banks", [])
 
+    if not (AMXD_PATH.parent / "scratch_tools.wav").exists():
+        errors.append("Missing dist/scratch_tools.wav alongside MasterDJFX.amxd")
+
     if len(param_names) != 16:
         errors.append(f"Expected 16 parameters, found {len(param_names)}: {sorted(param_names)}")
+    elif "Scratch Sample" not in param_names:
+        errors.append("Expected 'Scratch Sample' parameter in root patch")
     if len(banks) != 2:
         errors.append(f"Expected 2 live.banks, found {len(banks)}")
     else:
