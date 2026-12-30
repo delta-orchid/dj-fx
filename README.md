@@ -15,9 +15,9 @@ Drop [`dist/MasterDJFX.amxd`](dist/MasterDJFX.amxd) onto the **Master** track in
 | 3 | **Low Kill** | `-70 dB` .. `+6 dB` | 3-band isolator low band (`< 250 Hz`, full kill at `-70 dB`) |
 | 4 | **Mid Kill** | `-70 dB` .. `+6 dB` | 3-band isolator mid band (`250 Hz` – `2.5 kHz`) |
 | 5 | **High Kill** | `-70 dB` .. `+6 dB` | 3-band isolator high band (`> 2.5 kHz`) |
-| 6 | **Scratch Mix** | `0%` .. `100%` | Crossfades live audio into the frozen Stutter Scratch buffer |
-| 7 | **Scratch Jog** | `-100%` .. `+100%` | Bipolar platter scrub (`0%` rest, left = reverse, right = forward) |
-| 8 | **Stutter Rate** | `Off`, `1/4` .. `1/64` | Tempo-synced stutter gate applied to the scratch output |
+| 6 | **Scratch Sample** | `Baby 1`, `Baby 2`, `Chirp`, `Flare` | Selects one of the 4 scratch slices from `scratch_tools.wav` |
+| 7 | **Scratch Jog** | `-100%` .. `+100%` | Velocity/delta platter scrub (plays while turning, auto-mutes ~80 ms after stopping) |
+| 8 | **Stutter Rate** | `Off`, `1/4` .. `1/64` | `Off` = scratch plays over master; active = stutter-gates scratch & cross-ducks master |
 
 ### Bank 2: FX & Master
 | Knob | Parameter | Range | Description |
@@ -32,9 +32,9 @@ Drop [`dist/MasterDJFX.amxd`](dist/MasterDJFX.amxd) onto the **Master** track in
 | 8 | **Master Limit** | `0%` .. `100%` | Master bus soft-limiter drive & peak protection |
 
 ## Stutter Scratch Usage
-1. Turn **Scratch Mix** up (`> 1%`) to freeze the live 2-second capture buffer and blend in the scratch engine.
-2. Select a **Stutter Rate** (`1/4` to `1/64`) for a rhythmic beat-synced gate, or leave it `Off` for continuous scratching.
-3. Turn **Scratch Jog** left and right around `0%` to scrub backward/forward through the captured audio.
+1. Choose a scratch slice with **Scratch Sample** (`Baby 1`, `Baby 2`, `Chirp`, `Flare` from `dist/scratch_tools.wav`).
+2. Set **Stutter Rate** to `Off` to scratch the sample continuously over the master audio, or choose a beat division (`1/4` to `1/64`) to stutter-gate the scratch and cross-duck the master rhythmically.
+3. Turn **Scratch Jog** left or right from any position — the sample scrubs at your knob velocity and fades out automatically ~80 ms after you stop turning.
 
 ## Build & Validate
 ```bash
