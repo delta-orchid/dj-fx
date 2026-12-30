@@ -474,15 +474,15 @@ def build_stutter_scratch_subpatch() -> PatchBuilder:
     p.connect(spd_ex, 0, spd_pk, 0)
     p.connect(spd_pk, 0, spd_ln, 0)
 
-    # Auto-mute VCA: opens in 8ms on movement, closes in 80ms after 80ms idle
+    # Auto-mute VCA: opens in 8ms on movement, hard 0ms cut after 20ms idle
     t_act = p.newobj("t b f", 560.0, 145.0, w=40.0, numinlets=1, numoutlets=2, outlettype=["bang", "float"])
     mv_ex = p.newobj("expr abs($f1) > 0.01", 610.0, 180.0, w=120.0, numinlets=1, numoutlets=1, outlettype=[""])
     mv_sel = p.newobj("sel 1", 610.0, 210.0, w=45.0, numinlets=1, numoutlets=2, outlettype=["bang", ""])
     vca_on = p.message("1. 8", 610.0, 240.0, w=45.0)
-    idle_del = p.newobj("delay 80", 520.0, 180.0, w=65.0, numinlets=2, numoutlets=1, outlettype=["bang"])
+    idle_del = p.newobj("delay 20", 520.0, 180.0, w=65.0, numinlets=2, numoutlets=1, outlettype=["bang"])
     t_idle = p.newobj("t b b", 520.0, 210.0, w=45.0, numinlets=1, numoutlets=2, outlettype=["bang", "bang"])
-    vca_off = p.message("0. 80", 520.0, 240.0, w=50.0)
-    spd_zero = p.message("0. 20", 450.0, 215.0, w=50.0)
+    vca_off = p.message("0. 0", 520.0, 240.0, w=50.0)
+    spd_zero = p.message("0. 0", 450.0, 215.0, w=50.0)
     vca_ln = p.newobj("line~ 0.", 560.0, 280.0, w=55.0, numinlets=2, numoutlets=2, outlettype=["signal", "bang"])
 
     p.connect(diff, 0, t_act, 0)
