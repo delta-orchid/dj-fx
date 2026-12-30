@@ -99,14 +99,14 @@ def main() -> int:
     if not (AMXD_PATH.parent / "scratch_tools.wav").exists():
         errors.append("Missing dist/scratch_tools.wav alongside MasterDJFX.amxd")
 
-    if len(param_names) != 13:
-        errors.append(f"Expected 13 parameters, found {len(param_names)}: {sorted(param_names)}")
-    elif "Scratch Sample" not in param_names or "Duck Amt" not in param_names:
-        errors.append("Expected 'Scratch Sample' and 'Duck Amt' parameters in root patch")
+    if len(param_names) != 14:
+        errors.append(f"Expected 14 parameters, found {len(param_names)}: {sorted(param_names)}")
+    elif "Scratch Sample" not in param_names or "Duck Amt" not in param_names or "Sample Volume" not in param_names:
+        errors.append("Expected 'Scratch Sample', 'Duck Amt', and 'Sample Volume' parameters in root patch")
     if len(banks) != 2:
         errors.append(f"Expected 2 live.banks, found {len(banks)}")
     else:
-        expected_counts = [6, 7]
+        expected_counts = [8, 6]
         for idx, b in enumerate(banks):
             bparams = b.get("parameters", [])
             if len(bparams) != expected_counts[idx]:
@@ -121,7 +121,7 @@ def main() -> int:
             print(f"  - {e}")
         return 1
 
-    print(f"VALIDATION PASSED: {AMXD_PATH.name} ({len(raw)} bytes, 13 params, 2 Push banks (6+7), 0 gen~)")
+    print(f"VALIDATION PASSED: {AMXD_PATH.name} ({len(raw)} bytes, 14 params, 2 Push banks (8+6), 0 gen~)")
     return 0
 
 
