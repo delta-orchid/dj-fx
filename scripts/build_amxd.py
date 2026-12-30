@@ -411,79 +411,10 @@ def build_filter_subpatch() -> PatchBuilder:
     return p
 
 
-def build_beat_repeat_subpatch() -> PatchBuilder:
-    """Beat Repeat / Roll using buffer~ #0_roll + record~ + groove~."""
-    p = PatchBuilder("beat_repeat", 680.0, 480.0)
-    in_l, in_r, in_roll, in_bpm = add_inlets(p, 4)
-    out_l, out_r = add_outlets(p, 2, y=420.0)
-
-    buf = p.newobj("buffer~ #0_roll 2000 2", 420.0, 30.0, w=140.0, numinlets=1, numoutlets=2, outlettype=["float", "bang"])
-    del buf
-
-    # Active when roll > 1.0%
-    active_ex = p.newobj("expr $f1 > 1.", 240.0, 75.0, w=90.0, numinlets=1, numoutlets=1, outlettype=[""])
-    rec_ex = p.newobj("expr $f1 <= 1.", 350.0, 75.0, w=90.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_roll, 0, active_ex, 0)
-    p.connect(in_roll, 0, rec_ex, 0)
-
-    rec = p.newobj("record~ #0_roll 2 @loop 1", 40.0, 140.0, w=150.0, numinlets=4, numoutlets=1, outlettype=["signal"])
-    p.connect(in_l, 0, rec, 0)
-    p.connect(in_r, 0, rec, 1)
-    p.connect(rec_ex, 0, rec, 0)
-
-    # Loop length in ms: 1/4 -> 1/32 based on roll knob (1..100) and BPM
-    len_ex = p.newobj(
-        "expr (60000. / max(40.\\, $f2)) * pow(2.\\, -int(min(3.\\, max(0.\\, ($f1 - 1.) / 25.))))",
-        240.0,
-        130.0,
-        w=390.0,
-        numinlets=2,
-        numoutlets=1,
-        outlettype=[""],
-    )
-    p.connect(in_roll, 0, len_ex, 0)
-    p.connect(in_bpm, 0, len_ex, 1)
-
-    sig_one = p.newobj("sig~ 1.", 160.0, 185.0, w=55.0, numinlets=1, numoutlets=1, outlettype=["signal"])
-    grv = p.newobj("groove~ #0_roll 2 @loop 1 @loopinterp 1", 160.0, 235.0, w=210.0, numinlets=3, numoutlets=3, outlettype=["signal", "signal", "signal"])
-    p.connect(sig_one, 0, grv, 0)
-
-    msg_zero = p.message("0.", 230.0, 185.0, w=35.0)
-    p.connect(msg_zero, 0, grv, 1)
-    p.connect(len_ex, 0, grv, 2)
-
-    # Trigger playback start when active toggles to 1
-    sel_act = p.newobj("sel 1", 240.0, 185.0, w=45.0, numinlets=1, numoutlets=2, outlettype=["bang", ""])
-    p.connect(active_ex, 0, sel_act, 0)
-    p.connect(sel_act, 0, msg_zero, 0)
-
-    # Wet/Dry crossfade
-    wet_pk, wet_ln = smooth_sig(p, 400.0, 260.0, 8.0)
-    dry_ex = p.newobj("expr 1. - $i1", 500.0, 225.0, w=80.0, numinlets=1, numoutlets=1, outlettype=[""])
-    dry_pk, dry_ln = smooth_sig(p, 500.0, 260.0, 8.0)
-    p.connect(active_ex, 0, wet_pk, 0)
-    p.connect(active_ex, 0, dry_ex, 0)
-    p.connect(dry_ex, 0, dry_pk, 0)
-
-    for idx, (ch_in, ch_out, cx) in enumerate([(in_l, out_l, 40.0), (in_r, out_r, 150.0)]):
-        m_wet = p.newobj("*~ 0.", cx, 330.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        m_dry = p.newobj("*~ 1.", cx + 50.0, 330.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        sum_out = p.newobj("+~", cx, 375.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        p.connect(grv, idx, m_wet, 0)
-        p.connect(wet_ln, 0, m_wet, 1)
-        p.connect(ch_in, 0, m_dry, 0)
-        p.connect(dry_ln, 0, m_dry, 1)
-        p.connect(m_wet, 0, sum_out, 0)
-        p.connect(m_dry, 0, sum_out, 1)
-        p.connect(sum_out, 0, ch_out, 0)
-
-    return p
-
-
 def build_stutter_scratch_subpatch() -> PatchBuilder:
     """Sample-driven Stutter Scratch: 4-slice scratch_tools.wav + delta jog + 80ms auto-mute + stutter cross-gate."""
     p = PatchBuilder("stutter_scratch", 860.0, 620.0)
-    in_l, in_r, in_sample, in_jog, in_rate, in_bpm = add_inlets(p, 6)
+    in_l, in_r, in_sample, in_jog, in_rate, in_bpm, in_duck = add_inlets(p, 7)
     out_l, out_r = add_outlets(p, 2, y=560.0)
 
     # Sample buffer + reliable host loading
@@ -597,30 +528,24 @@ def build_stutter_scratch_subpatch() -> PatchBuilder:
     p.connect(in_rate, 0, is_stut, 0)
     p.connect(is_stut, 0, stut_pk, 0)
 
-    # scratch_gate = (1 - stut_on) + (stut_on * stut_pulse)
-    inv_stut = p.newobj("!-~ 1.", 520.0, 415.0, w=55.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    stut_mod = p.newobj("*~ 0.", 620.0, 415.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    scr_gate = p.newobj("+~", 560.0, 450.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    p.connect(stut_on, 0, inv_stut, 0)
-    p.connect(stut_on, 0, stut_mod, 0)
-    p.connect(stut_pulse, 0, stut_mod, 1)
-    p.connect(inv_stut, 0, scr_gate, 0)
-    p.connect(stut_mod, 0, scr_gate, 1)
+    # Duck Amt (0..100%) -> 0.0..1.0
+    duck_ex = p.newobj("expr $f1 / 100.", 520.0, 385.0, w=85.0, numinlets=1, numoutlets=1, outlettype=[""])
+    duck_pk, duck_ln = smooth_sig(p, 520.0, 415.0, 10.0)
+    p.connect(in_duck, 0, duck_ex, 0)
+    p.connect(duck_ex, 0, duck_pk, 0)
 
-    # master_gain = 1.0 - (vca_ln * stut_on * scr_gate)
+    # master_gain = 1.0 - (vca_ln * stut_on * stut_pulse * duck_ln)
     duck_1 = p.newobj("*~ 0.", 430.0, 415.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
     duck_2 = p.newobj("*~ 0.", 430.0, 450.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    mst_gain = p.newobj("!-~ 1.", 430.0, 485.0, w=55.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    duck_3 = p.newobj("*~ 1.", 430.0, 480.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
+    mst_gain = p.newobj("!-~ 1.", 430.0, 510.0, w=55.0, numinlets=2, numoutlets=1, outlettype=["signal"])
     p.connect(vca_ln, 0, duck_1, 0)
     p.connect(stut_on, 0, duck_1, 1)
     p.connect(duck_1, 0, duck_2, 0)
-    p.connect(scr_gate, 0, duck_2, 1)
-    p.connect(duck_2, 0, mst_gain, 0)
-
-    # scratch_amp = vca_ln * scr_gate
-    scr_amp = p.newobj("*~ 0.", 340.0, 450.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-    p.connect(vca_ln, 0, scr_amp, 0)
-    p.connect(scr_gate, 0, scr_amp, 1)
+    p.connect(stut_pulse, 0, duck_2, 1)
+    p.connect(duck_2, 0, duck_3, 0)
+    p.connect(duck_ln, 0, duck_3, 1)
+    p.connect(duck_3, 0, mst_gain, 0)
 
     for idx, (ch_in, ch_out, cx) in enumerate([(in_l, out_l, 40.0), (in_r, out_r, 180.0)]):
         m_mst = p.newobj("*~ 1.", cx, 485.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
@@ -629,42 +554,10 @@ def build_stutter_scratch_subpatch() -> PatchBuilder:
         p.connect(ch_in, 0, m_mst, 0)
         p.connect(mst_gain, 0, m_mst, 1)
         p.connect(grv, idx, m_scr, 0)
-        p.connect(scr_amp, 0, m_scr, 1)
+        p.connect(vca_ln, 0, m_scr, 1)
         p.connect(m_mst, 0, sum_out, 0)
         p.connect(m_scr, 0, sum_out, 1)
         p.connect(sum_out, 0, ch_out, 0)
-
-    return p
-
-
-def build_vinyl_brake_subpatch() -> PatchBuilder:
-    """Vinyl Brake: smoothly ramps delay time upward to simulate turntable power-off."""
-    p = PatchBuilder("vinyl_brake", 560.0, 440.0)
-    in_l, in_r, in_brk = add_inlets(p, 3)
-    out_l, out_r = add_outlets(p, 2, y=380.0)
-
-    # Target delay time (0..1800 ms) with 900 ms ramp for turntable inertia
-    del_ex = p.newobj("expr ($f1 / 100.) * 1800.", 240.0, 80.0, w=145.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_brk, 0, del_ex, 0)
-    del_pk, del_ln = smooth_sig(p, 240.0, 115.0, 900.0)
-    p.connect(del_ex, 0, del_pk, 0)
-
-    # Mute tail when fully braked (> 95%)
-    amp_ex = p.newobj("expr 1. - max(0.\\, ($f1 - 92.) / 8.)", 400.0, 80.0, w=175.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_brk, 0, amp_ex, 0)
-    amp_pk, amp_ln = smooth_sig(p, 400.0, 115.0, 60.0)
-    p.connect(amp_ex, 0, amp_pk, 0)
-
-    for ch_in, ch_out, cx in [(in_l, out_l, 40.0), (in_r, out_r, 140.0)]:
-        ti = p.newobj("tapin~ 2000", cx, 180.0, w=80.0, numinlets=1, numoutlets=1, outlettype=["tapconnect"])
-        to = p.newobj("tapout~ 0.", cx, 225.0, w=70.0, numinlets=1, numoutlets=1, outlettype=["signal"])
-        mul = p.newobj("*~ 1.", cx, 285.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        p.connect(ch_in, 0, ti, 0)
-        p.connect(ti, 0, to, 0)
-        p.connect(del_ln, 0, to, 0)
-        p.connect(to, 0, mul, 0)
-        p.connect(amp_ln, 0, mul, 1)
-        p.connect(mul, 0, ch_out, 0)
 
     return p
 
@@ -712,51 +605,6 @@ def build_drive_crush_subpatch() -> PatchBuilder:
         p.connect(m_w, 0, s, 0)
         p.connect(m_d, 0, s, 1)
         p.connect(s, 0, ch_out, 0)
-
-    return p
-
-
-def build_echo_wash_subpatch() -> PatchBuilder:
-    """Tempo-synced stereo Echo Wash with HPF in feedback loop."""
-    p = PatchBuilder("echo_wash", 640.0, 460.0)
-    in_l, in_r, in_wet, in_fdbk, in_bpm = add_inlets(p, 5)
-    out_l, out_r = add_outlets(p, 2, y=400.0)
-
-    # Dotted-1/8th delay time in ms
-    del_ex = p.newobj("expr min(1950.\\, max(20.\\, (60000. / max(40.\\, $f1)) * 0.75))", 260.0, 75.0, w=320.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_bpm, 0, del_ex, 0)
-    del_pk, del_ln = smooth_sig(p, 260.0, 110.0, 25.0)
-    p.connect(del_ex, 0, del_pk, 0)
-
-    wet_ex = p.newobj("expr $f1 / 100.", 400.0, 110.0, w=85.0, numinlets=1, numoutlets=1, outlettype=[""])
-    fb_ex = p.newobj("expr ($f1 / 100.) * 0.92", 500.0, 110.0, w=125.0, numinlets=1, numoutlets=1, outlettype=[""])
-    p.connect(in_wet, 0, wet_ex, 0)
-    p.connect(in_fdbk, 0, fb_ex, 0)
-    w_pk, w_ln = smooth_sig(p, 400.0, 150.0, 12.0)
-    fb_pk, fb_ln = smooth_sig(p, 500.0, 150.0, 12.0)
-    p.connect(wet_ex, 0, w_pk, 0)
-    p.connect(fb_ex, 0, fb_pk, 0)
-
-    for ch_in, ch_out, cx in [(in_l, out_l, 40.0), (in_r, out_r, 150.0)]:
-        ti = p.newobj("tapin~ 2000", cx, 195.0, w=80.0, numinlets=1, numoutlets=1, outlettype=["tapconnect"])
-        to = p.newobj("tapout~ 375.", cx, 235.0, w=75.0, numinlets=1, numoutlets=1, outlettype=["signal"])
-        hpf = p.newobj("svf~ 350. 0.3", cx, 275.0, w=85.0, numinlets=3, numoutlets=4, outlettype=["signal"] * 4)
-        fb = p.newobj("*~ 0.", cx + 55.0, 315.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        wet_m = p.newobj("*~ 0.", cx, 315.0, w=45.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-        sum_out = p.newobj("+~", cx, 355.0, w=40.0, numinlets=2, numoutlets=1, outlettype=["signal"])
-
-        p.connect(ch_in, 0, ti, 0)
-        p.connect(ti, 0, to, 0)
-        p.connect(del_ln, 0, to, 0)
-        p.connect(to, 0, hpf, 0)
-        p.connect(hpf, 1, fb, 0)
-        p.connect(fb_ln, 0, fb, 1)
-        p.connect(fb, 0, ti, 0)
-        p.connect(hpf, 1, wet_m, 0)
-        p.connect(w_ln, 0, wet_m, 1)
-        p.connect(ch_in, 0, sum_out, 0)
-        p.connect(wet_m, 0, sum_out, 1)
-        p.connect(sum_out, 0, ch_out, 0)
 
     return p
 
@@ -863,51 +711,48 @@ def build_root_patch() -> PatchBuilder:
     b1_y, b2_y = 26.0, 108.0
     col_w = 72.0
 
-    # Bank 1: Main DJ
+    # Bank 1: Main DJ (6 knobs)
     k_filter = root.live_dial("filter", "Filter", "Filter", 1, -100.0, 100.0, 0.0, 5, 14.0 + 0 * col_w, b1_y, 20.0, 30.0, modmode=3)
     k_reso = root.live_dial("filter_reso", "Filter Reso", "Reso", 2, 0.0, 100.0, 15.0, 5, 14.0 + 1 * col_w, b1_y, 85.0, 30.0)
-    k_low = root.live_dial("low_kill", "Low Kill", "Low", 3, -70.0, 6.0, 0.0, 4, 14.0 + 2 * col_w, b1_y, 150.0, 30.0)
-    k_mid = root.live_dial("mid_kill", "Mid Kill", "Mid", 4, -70.0, 6.0, 0.0, 4, 14.0 + 3 * col_w, b1_y, 215.0, 30.0)
-    k_high = root.live_dial("high_kill", "High Kill", "High", 5, -70.0, 6.0, 0.0, 4, 14.0 + 4 * col_w, b1_y, 280.0, 30.0)
+    k_duck = root.live_dial("duck_amt", "Duck Amt", "Duck", 3, 0.0, 100.0, 100.0, 5, 14.0 + 2 * col_w, b1_y, 150.0, 30.0)
     k_scrsample = root.live_menu(
         "scratch_sample",
         "Scratch Sample",
         "Sample",
-        6,
+        4,
         ["Baby 1", "Baby 2", "Chirp", "Flare"],
+        0,
+        14.0 + 3 * col_w,
+        b1_y + 14.0,
+        215.0,
+        40.0,
+    )
+    root.comment("Sample", 14.0 + 3 * col_w, b1_y, 62.0, 14.0, presentation=True, presentation_rect=[14.0 + 3 * col_w, b1_y, 62.0, 14.0], fontsize=9.5, textjustification=1)
+    k_scrjog = root.live_dial("scratch_jog", "Scratch Jog", "Jog", 5, -100.0, 100.0, 0.0, 5, 14.0 + 4 * col_w, b1_y, 280.0, 30.0, modmode=3)
+    k_stutter = root.live_menu(
+        "stutter_rate",
+        "Stutter Rate",
+        "Stutter",
+        6,
+        ["Off", "1/4", "1/8", "1/16", "1/32", "1/64"],
         0,
         14.0 + 5 * col_w,
         b1_y + 14.0,
         345.0,
         40.0,
     )
-    root.comment("Sample", 14.0 + 5 * col_w, b1_y, 62.0, 14.0, presentation=True, presentation_rect=[14.0 + 5 * col_w, b1_y, 62.0, 14.0], fontsize=9.5, textjustification=1)
-    k_scrjog = root.live_dial("scratch_jog", "Scratch Jog", "Jog", 7, -100.0, 100.0, 0.0, 5, 14.0 + 6 * col_w, b1_y, 410.0, 30.0, modmode=3)
-    k_stutter = root.live_menu(
-        "stutter_rate",
-        "Stutter Rate",
-        "Stutter",
-        8,
-        ["Off", "1/4", "1/8", "1/16", "1/32", "1/64"],
-        0,
-        14.0 + 7 * col_w,
-        b1_y + 14.0,
-        475.0,
-        40.0,
-    )
-    root.comment("Stutter", 14.0 + 7 * col_w, b1_y, 62.0, 14.0, presentation=True, presentation_rect=[14.0 + 7 * col_w, b1_y, 62.0, 14.0], fontsize=9.5, textjustification=1)
+    root.comment("Stutter", 14.0 + 5 * col_w, b1_y, 62.0, 14.0, presentation=True, presentation_rect=[14.0 + 5 * col_w, b1_y, 62.0, 14.0], fontsize=9.5, textjustification=1)
 
-    # Bank 2: FX & Master
-    k_roll = root.live_dial("beat_repeat", "Beat Repeat", "Roll", 9, 0.0, 100.0, 0.0, 5, 14.0 + 0 * col_w, b2_y, 20.0, 100.0)
-    k_echo = root.live_dial("echo_wash", "Echo Wash", "Echo", 10, 0.0, 100.0, 0.0, 5, 14.0 + 1 * col_w, b2_y, 85.0, 100.0)
-    k_fdbk = root.live_dial("echo_fdbk", "Echo Fdbk", "Fdbk", 11, 0.0, 100.0, 45.0, 5, 14.0 + 2 * col_w, b2_y, 150.0, 100.0)
-    k_verb = root.live_dial("reverb_wash", "Reverb Wash", "Reverb", 12, 0.0, 100.0, 0.0, 5, 14.0 + 3 * col_w, b2_y, 215.0, 100.0)
-    k_brake = root.live_dial("vinyl_brake", "Vinyl Brake", "Brake", 13, 0.0, 100.0, 0.0, 5, 14.0 + 4 * col_w, b2_y, 280.0, 100.0)
-    k_drive = root.live_dial("drive_crush", "Drive Crush", "Drive", 14, 0.0, 100.0, 0.0, 5, 14.0 + 5 * col_w, b2_y, 345.0, 100.0)
-    k_width = root.live_dial("stereo_width", "Stereo Width", "Width", 15, 0.0, 200.0, 100.0, 5, 14.0 + 6 * col_w, b2_y, 410.0, 100.0)
-    k_limit = root.live_dial("master_limit", "Master Limit", "Limit", 16, 0.0, 100.0, 25.0, 5, 14.0 + 7 * col_w, b2_y, 475.0, 100.0)
+    # Bank 2: FX & Master (7 knobs)
+    k_low = root.live_dial("low_kill", "Low Kill", "Low", 7, -70.0, 6.0, 0.0, 4, 14.0 + 0 * col_w, b2_y, 20.0, 100.0)
+    k_mid = root.live_dial("mid_kill", "Mid Kill", "Mid", 8, -70.0, 6.0, 0.0, 4, 14.0 + 1 * col_w, b2_y, 85.0, 100.0)
+    k_high = root.live_dial("high_kill", "High Kill", "High", 9, -70.0, 6.0, 0.0, 4, 14.0 + 2 * col_w, b2_y, 150.0, 100.0)
+    k_verb = root.live_dial("reverb_wash", "Reverb Wash", "Reverb", 10, 0.0, 100.0, 0.0, 5, 14.0 + 3 * col_w, b2_y, 215.0, 100.0)
+    k_drive = root.live_dial("drive_crush", "Drive Crush", "Drive", 11, 0.0, 100.0, 0.0, 5, 14.0 + 4 * col_w, b2_y, 280.0, 100.0)
+    k_width = root.live_dial("stereo_width", "Stereo Width", "Width", 12, 0.0, 200.0, 100.0, 5, 14.0 + 5 * col_w, b2_y, 345.0, 100.0)
+    k_limit = root.live_dial("master_limit", "Master Limit", "Limit", 13, 0.0, 100.0, 25.0, 5, 14.0 + 6 * col_w, b2_y, 410.0, 100.0)
 
-    # Ableton Push 2x8 Banks
+    # Ableton Push Banks
     root.add_box(
         {
             "maxclass": "newobj",
@@ -922,9 +767,7 @@ def build_root_patch() -> PatchBuilder:
                         "parameters": [
                             "Filter",
                             "Filter Reso",
-                            "Low Kill",
-                            "Mid Kill",
-                            "High Kill",
+                            "Duck Amt",
                             "Scratch Sample",
                             "Scratch Jog",
                             "Stutter Rate",
@@ -933,11 +776,10 @@ def build_root_patch() -> PatchBuilder:
                     {
                         "name": "FX & Master",
                         "parameters": [
-                            "Beat Repeat",
-                            "Echo Wash",
-                            "Echo Fdbk",
+                            "Low Kill",
+                            "Mid Kill",
+                            "High Kill",
                             "Reverb Wash",
-                            "Vinyl Brake",
                             "Drive Crush",
                             "Stereo Width",
                             "Master Limit",
@@ -963,16 +805,13 @@ def build_root_patch() -> PatchBuilder:
     # Subpatchers in signal order
     p_iso = root.subpatcher("isolator_eq", build_isolator_subpatch(), 40.0, 235.0, 120.0, 22.0, 5, 2)
     p_flt = root.subpatcher("dj_filter", build_filter_subpatch(), 40.0, 280.0, 120.0, 22.0, 4, 2)
-    p_roll = root.subpatcher("beat_repeat", build_beat_repeat_subpatch(), 40.0, 325.0, 120.0, 22.0, 4, 2)
-    p_scr = root.subpatcher("stutter_scratch", build_stutter_scratch_subpatch(), 40.0, 370.0, 130.0, 22.0, 6, 2)
-    p_brk = root.subpatcher("vinyl_brake", build_vinyl_brake_subpatch(), 40.0, 415.0, 120.0, 22.0, 3, 2)
-    p_drv = root.subpatcher("drive_crush", build_drive_crush_subpatch(), 40.0, 460.0, 120.0, 22.0, 3, 2)
-    p_echo = root.subpatcher("echo_wash", build_echo_wash_subpatch(), 40.0, 505.0, 120.0, 22.0, 5, 2)
-    p_verb = root.subpatcher("reverb_wash", build_reverb_wash_subpatch(), 40.0, 545.0, 120.0, 22.0, 3, 2)
-    p_lim = root.subpatcher("width_and_limiter", build_width_limiter_subpatch(), 40.0, 585.0, 140.0, 22.0, 4, 2)
+    p_scr = root.subpatcher("stutter_scratch", build_stutter_scratch_subpatch(), 40.0, 340.0, 130.0, 22.0, 7, 2)
+    p_drv = root.subpatcher("drive_crush", build_drive_crush_subpatch(), 40.0, 400.0, 120.0, 22.0, 3, 2)
+    p_verb = root.subpatcher("reverb_wash", build_reverb_wash_subpatch(), 40.0, 460.0, 120.0, 22.0, 3, 2)
+    p_lim = root.subpatcher("width_and_limiter", build_width_limiter_subpatch(), 40.0, 520.0, 140.0, 22.0, 4, 2)
 
     # Stereo audio chain
-    chain = [plug_in, p_iso, p_flt, p_roll, p_scr, p_brk, p_drv, p_echo, p_verb, p_lim, plug_out]
+    chain = [plug_in, p_iso, p_flt, p_scr, p_drv, p_verb, p_lim, plug_out]
     for src, dst in zip(chain, chain[1:]):
         root.connect(src, 0, dst, 0)
         root.connect(src, 1, dst, 1)
@@ -985,21 +824,13 @@ def build_root_patch() -> PatchBuilder:
     root.connect(k_filter, 0, p_flt, 2)
     root.connect(k_reso, 0, p_flt, 3)
 
-    root.connect(k_roll, 0, p_roll, 2)
-    root.connect(bpm_f, 0, p_roll, 3)
-
     root.connect(k_scrsample, 0, p_scr, 2)
     root.connect(k_scrjog, 0, p_scr, 3)
     root.connect(k_stutter, 0, p_scr, 4)
     root.connect(bpm_f, 0, p_scr, 5)
+    root.connect(k_duck, 0, p_scr, 6)
 
-    root.connect(k_brake, 0, p_brk, 2)
     root.connect(k_drive, 0, p_drv, 2)
-
-    root.connect(k_echo, 0, p_echo, 2)
-    root.connect(k_fdbk, 0, p_echo, 3)
-    root.connect(bpm_f, 0, p_echo, 4)
-
     root.connect(k_verb, 0, p_verb, 2)
 
     root.connect(k_width, 0, p_lim, 2)
